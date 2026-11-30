@@ -75,9 +75,12 @@ button:disabled{opacity:.6;cursor:wait}
   // Checked against the live dealer sites on Nov 24: Fury's used-car feed prices leave out the site's $1,000 discount and
   // $350 doc fee, Olivia's leave out its fee, and the hand-kept sheets (Carlson, Chevy Winona, Park Jeep) run behind the
   // sites. Those suggestions stay on the card as a note but aren't counted and aren't applied by "Approve all".
-  function spaFeedRules(){
+  // The app's scripts can finish after open() returns, so keep trying until checkCard exists (seen Nov 30: the
+  // rules never installed on that load and 16 manual-sheet "likely sold" flags were counted again).
+  function spaFeedRules(tries){
     try{
-      if(typeof checkCard!=='function'||window.__spaFeedRules)return;
+      if(window.__spaFeedRules)return;
+      if(typeof checkCard!=='function'){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaFeedRules(tries)},250);return;}
       window.__spaFeedRules=1;
       var FEED_PRICE_OFF=/^(fury-|olivia-chrysler)/;
       var orig=checkCard;
@@ -95,6 +98,7 @@ button:disabled{opacity:.6;cursor:wait}
         }catch(e){}
         return k;
       };
+      try{if(typeof updateCounts==='function')updateCounts()}catch(e){}
     }catch(e){}
   }
   // Text fixes on top of the locked app (Nov 19 2026). Fold these into the app source at the next rebuild.
