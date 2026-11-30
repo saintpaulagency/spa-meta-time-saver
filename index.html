@@ -70,6 +70,20 @@ button:disabled{opacity:.6;cursor:wait}
     var hideSaved=document.createElement('style');hideSaved.textContent='#saved,#chip-saved{display:none!important}';(document.head||document.documentElement).appendChild(hideSaved);
     spaTextFixes();
     spaFeedRules();
+    spaReplyRules();
+  }
+  // Month plan reply check (Nov 30 2026). The app only counted a Monday reply as the setup reply when it said "scheduled for",
+  // "is live", "ready for QA" and the like, so the December replies worded "are built and scheduled" / "is built, approved by
+  // Meta and scheduled" still showed as 15 replies to post. Also count "is/are built", "is/are set up", "built ... scheduled"
+  // and "is/are now live/running". Fold this into SETUP_REPLY_RE at the next rebuild.
+  function spaReplyRules(tries){
+    try{
+      if(window.__spaReplyRules)return;
+      if(typeof SETUP_REPLY_RE==='undefined'||!(SETUP_REPLY_RE instanceof RegExp)){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaReplyRules(tries)},250);return;}
+      window.__spaReplyRules=1;
+      var X=/ready for qa|scheduled for|live and ready|is live|are live|\b(?:is|are) (?:built|set up)\b|\bbuilt(?:,| and)[^.\n]{0,40}\bscheduled\b|\b(?:is|are) now (?:live|running)\b/i;
+      Object.defineProperty(SETUP_REPLY_RE,'test',{value:function(s){X.lastIndex=0;return X.test(String(s==null?'':s))},configurable:true});
+    }catch(e){}
   }
   // Feed rules on top of the locked app (Nov 24 2026). Fold these into the app source at the next rebuild.
   // Checked against the live dealer sites on Nov 24: Fury's used-car feed prices leave out the site's $1,000 discount and
