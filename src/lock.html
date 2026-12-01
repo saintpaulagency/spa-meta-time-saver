@@ -71,6 +71,164 @@ button:disabled{opacity:.6;cursor:wait}
     spaTextFixes();
     spaFeedRules();
     spaReplyRules();
+    spaSetupRules();
+  }
+  // Setup check rules (Dec 1 2026), on top of the locked app. Fold these into the app source at the next rebuild.
+  //  1. platformSplit: an ad set whose name says Facebook/FB or Instagram/IG (whole word) is single-platform. The rule leaves out
+  //     each platform its name doesn't say and the ad set lacks, however many platforms the ad set has. Before, it only split when
+  //     the ad set had fewer platforms than the rule, so Bachman's "December Handbook Facebook December 2026" (facebook +
+  //     audience_network = 2) got Instagram added by the check and "Fix placements", and Mankato's "... FB" / "... IG" carousel
+  //     ad sets weren't recognized at all.
+  //  2. placementKind: a video ad with placement asset customization (asset_feed_spec with 2+ videos and
+  //     asset_customization_rules, e.g. SQ in feeds and VT in Stories/Reels) gets the horizontal/square video ('feed') rule,
+  //     whatever size its name says (St. Cloud Toyota "Used SQ + VT Video December 2026" was read as vertical only).
+  //  3. A caption reused word for word (emojis aside) from the same client's ad in an earlier month counts as the account
+  //     manager's copy (emoji-am: propose emojis and ask Aidan first), not ours (Main Street Family Dental's December videos
+  //     reused October's captions). Earlier months come from the ads loaded now plus, for an account with a "we wrote it" emoji
+  //     note, its ad sets that ended in the last 200 days (read once, kept 12 hours in localStorage spa_past_captions_v1).
+  //  4. No creative is created unless its URL tags have utm_source=fb and utm_medium=paid (Bachman's Holiday Gifting videos,
+  //     built Nov 30, went live with url_tags "https://bachmans.com" and no UTMs). tools/am_runner.js has the same check.
+  //  5. On a video-only creative, the image touch-ups note says Ads Manager has no switch for it and the fix needs the Ads
+  //     Manager token route (Ads Manager shows "Visual touch-ups" off while the API returns OPT_IN).
+  function spaSetupRules(tries){
+    var ready=false;
+    try{ready=typeof platformSplit==='function'&&typeof placementKind==='function'&&typeof auditAd==='function'&&typeof captionFromMonday==='function'&&typeof createCreativeWithImageFallback==='function'&&typeof captionsOf==='function'&&typeof flightOf==='function'&&typeof adFormat==='function'&&typeof S!=='undefined'&&!!S}catch(e){}
+    if(window.__spaSetupRules)return;
+    if(!ready){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaSetupRules(tries)},250);return;}
+    window.__spaSetupRules=1;
+    var POS_KEY={facebook:'facebook_positions',instagram:'instagram_positions',audience_network:'audience_network_positions'};
+    var SAYS={facebook:/\b(?:facebook|fb)\b/i,instagram:/\b(?:instagram|ig)\b/i};
+    var TOUCHUPS_NOTE='Image touch-ups is on: Meta’s API returns image_touchups OPT_IN on this video, while Ads Manager shows “Visual touch-ups” off and has no switch for it. The fix needs the Ads Manager token route: copy the creative with image_touchups OPT_OUT, then switch the ad to the copy.';
+    var EMOJI_CODES={'emoji':1,'emoji-many':1,'emoji-same':1};
+    var PAST_KEY='spa_past_captions_v1',PAST_TTL=12*36e5,PAST_DAYS=200;
+    var PAST={};try{PAST=JSON.parse(localStorage.getItem(PAST_KEY)||'{}')||{}}catch(e){PAST={}}
+    var CTX=null,QUEUE=[],BUSY=false,TRIED={},IDX=null,IDX_SIG='';
+    function refresh(){try{if(typeof renderSetup==='function')renderSetup()}catch(e){}try{if(typeof updateCounts==='function')updateCounts()}catch(e){}}
+    // 1
+    try{
+      window.platformSplit=function(as,want){
+        as=as||{};
+        var nm=String(as.name||''),says={facebook:SAYS.facebook.test(nm),instagram:SAYS.instagram.test(nm)};
+        var pp=(as.targeting||{}).publisher_platforms||[];
+        if(!want||!want.publisher_platforms||says.facebook===says.instagram||!pp.length)return want;
+        var keep=want.publisher_platforms.filter(function(p){return says[p]||pp.indexOf(p)>=0});
+        if(keep.length===want.publisher_platforms.length)return want;
+        var out=Object.assign({},want,{publisher_platforms:keep});
+        for(var p in POS_KEY)if(keep.indexOf(p)<0)delete out[POS_KEY[p]];
+        return out;
+      };
+    }catch(e){}
+    // 2
+    try{
+      var kindOrig=placementKind;
+      window.placementKind=function(fmt,size,c){
+        try{var afs=(c&&c.asset_feed_spec)||{};if(fmt==='video'&&(afs.videos||[]).length>=2&&(afs.asset_customization_rules||[]).length)return 'feed'}catch(e){}
+        return kindOrig.apply(this,arguments);
+      };
+    }catch(e){}
+    // 4
+    try{
+      var createOrig=createCreativeWithImageFallback;
+      window.createCreativeWithImageFallback=function(acct,body){
+        var t=String((body&&body.url_tags)||'');
+        if(!/utm_source=fb/.test(t)||!/utm_medium=paid/.test(t))return Promise.reject(new Error('Not created: the URL tags need utm_source=fb and utm_medium=paid (now: '+(t?'“'+t+'”':'none')+'). Fix the ad’s URL parameters first, then try again.'));
+        return createOrig.apply(this,arguments);
+      };
+    }catch(e){}
+    // 3
+    function capKey(t){
+      var s=String(t==null?'':t);
+      try{if(typeof norm==='function')s=String(norm(s))}catch(e){}
+      s=s.replace(/\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}]/gu,'').replace(/\s+/g,' ').trim().toLowerCase();
+      if(s.length<20)return '';
+      var x=5381;for(var i=0;i<s.length;i++)x=((x*33)^s.charCodeAt(i))>>>0;
+      return x.toString(36)+':'+s.length;
+    }
+    function monthKeyOf(campName,endTime){
+      try{if(typeof monthTags==='function'){var mt=monthTags(campName||'')[0];if(mt)return mt.y*12+mt.m}}catch(e){}
+      var m=String(endTime||'').match(/^(\d{4})-(\d{2})/);return m?(+m[1])*12+(+m[2]-1):null;
+    }
+    function addCaps(map,c,mk){
+      if(!c||mk==null)return;
+      var msgs=captionsOf(c).msgs;
+      for(var i=0;i<msgs.length;i++){var k=capKey(msgs[i]);if(k&&(map[k]==null||mk<map[k]))map[k]=mk}
+    }
+    function curIndex(){
+      var ads=S.ads||[],sig=ads.length+':'+(ads.length?ads[0].id+':'+ads[ads.length-1].id:'');
+      if(IDX&&IDX_SIG===sig)return IDX;
+      IDX={};IDX_SIG=sig;
+      for(var i=0;i<ads.length;i++){
+        var a=ads[i],fl=null;try{fl=flightOf(a)}catch(e){}
+        if(fl)addCaps(IDX[a.acct]||(IDX[a.acct]={}),S.cr[a.creative],fl.y*12+fl.m);
+      }
+      return IDX;
+    }
+    function reusedEarlier(text){
+      if(!CTX||CTX.mk==null||!CTX.acct)return false;
+      var k=capKey(text);if(!k)return false;
+      var p=PAST[CTX.acct],first=p&&p.caps?p.caps[k]:null,cur=(curIndex()[CTX.acct]||{})[k];
+      if(cur!=null&&(first==null||cur<first))first=cur;
+      return first!=null&&first<CTX.mk;
+    }
+    async function fetchPast(acct){
+      var now=Date.now(),since=now-PAST_DAYS*864e5,sets;
+      try{sets=await Meta.all(acct+'/adsets',{fields:'id,end_time',filtering:[{field:'effective_status',operator:'IN',value:['ACTIVE','PAUSED','CAMPAIGN_PAUSED','ARCHIVED']}],limit:'500'})}
+      catch(e){sets=await Meta.all(acct+'/adsets',{fields:'id,end_time',filtering:[{field:'effective_status',operator:'IN',value:['ACTIVE','PAUSED','CAMPAIGN_PAUSED']}],limit:'500'})}
+      var ids=sets.filter(function(s){var e=Date.parse(s.end_time||'');return e&&e<now&&e>=since}).map(function(s){return s.id});
+      var caps={};
+      for(var i=0;i<ids.length;i+=50){
+        var ads=await Meta.all(acct+'/ads',{fields:'campaign{name},adset{end_time},creative{object_story_spec,asset_feed_spec}',filtering:[{field:'adset.id',operator:'IN',value:ids.slice(i,i+50)}],limit:'100'});
+        for(var j=0;j<ads.length;j++)addCaps(caps,ads[j].creative,monthKeyOf((ads[j].campaign||{}).name,(ads[j].adset||{}).end_time));
+      }
+      PAST[acct]={at:Date.now(),caps:caps};
+      try{localStorage.setItem(PAST_KEY,JSON.stringify(PAST))}catch(e){}
+    }
+    function pump(){
+      if(BUSY||!QUEUE.length)return;
+      if(typeof JOB!=='undefined'&&JOB&&JOB.on){setTimeout(pump,5000);return}
+      BUSY=true;var acct=QUEUE.shift();
+      fetchPast(acct).then(function(){refresh()},function(){}).then(function(){BUSY=false;pump()});
+    }
+    function needPast(acct){
+      if(!acct||TRIED[acct])return;
+      var p=PAST[acct];if(p&&Date.now()-p.at<PAST_TTL)return;
+      TRIED[acct]=1;QUEUE.push(acct);setTimeout(pump,0);
+    }
+    // the caption check goes outside fixCaptionCache's Monday cache, so a reused caption isn't stored as a Monday one
+    function wrapCaptions(n){
+      try{
+        if(window.__spaPastCapWrap)return;
+        if(!window.__spaCapWrap&&(n||0)<40){setTimeout(function(){wrapCaptions((n||0)+1)},250);return}
+        var capPrev=captionFromMonday;
+        window.captionFromMonday=function(text){
+          var r=capPrev.apply(this,arguments);
+          if(r)return r;
+          try{return reusedEarlier(text)}catch(e){return r}
+        };
+        window.__spaPastCapWrap=1;
+        refresh();
+      }catch(e){}
+    }
+    // 3 (which ad a caption belongs to) and 5
+    try{
+      var auditOrig=auditAd;
+      window.auditAd=function(ad,opts){
+        var prevCtx=CTX,res;
+        try{var fl=ad?flightOf(ad):null;CTX={acct:ad&&ad.acct,mk:fl?fl.y*12+fl.m:null}}catch(e){CTX=null}
+        try{res=auditOrig.apply(this,arguments)}finally{CTX=prevCtx}
+        try{
+          var c=ad&&S.cr[ad.creative];
+          if(Array.isArray(res)&&c)for(var i=0;i<res.length;i++){
+            var f=res[i];if(!f)continue;
+            if(f.code==='feat:image_touchups'&&adFormat(c)==='video'&&!(((c.asset_feed_spec||{}).images)||[]).length)f.text=TOUCHUPS_NOTE;
+            if(EMOJI_CODES[f.code])needPast(ad.acct);
+          }
+        }catch(e){}
+        return res;
+      };
+    }catch(e){}
+    wrapCaptions(0);
+    refresh();
   }
   // Month plan reply check (Nov 30 2026). The app only counted a Monday reply as the setup reply when it said "scheduled for",
   // "is live", "ready for QA" and the like, so the December replies worded "are built and scheduled" / "is built, approved by

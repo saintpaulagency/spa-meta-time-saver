@@ -27,7 +27,10 @@
   // house setup: no Meta-picked music on any ad
   const musicOff = (afs) => ({ ...(afs ? JSON.parse(JSON.stringify(afs)) : {}), audios: [{ type: 'opted_out' }] });
   // some creative types reject a feature they don't have; then only the ones the creative already carries are set
-  const createHouse = async (acct, body, oldDof) => { try { return await amP(acct + '/adcreatives', body); } catch (e) { if (!body.degrees_of_freedom_spec) throw e; body.degrees_of_freedom_spec = cleanDof(oldDof, true); try { return await amP(acct + '/adcreatives', body); } catch (e2) { throw e; } } };
+  // Dec 1 2026: no creative without utm_source=fb and utm_medium=paid in its URL tags (Bachman's Holiday Gifting videos, built
+  // Nov 30, went live with url_tags "https://bachmans.com" and no UTMs). Same check as the dashboard.
+  const needUtms = (body) => { const t = String((body && body.url_tags) || ''); if (!/utm_source=fb/.test(t) || !/utm_medium=paid/.test(t)) throw new Error('Not created: the URL tags need utm_source=fb and utm_medium=paid (now: ' + (t ? '“' + t + '”' : 'none') + '). Fix the ad’s URL parameters first, then try again.'); };
+  const createHouse = async (acct, body, oldDof) => { needUtms(body); try { return await amP(acct + '/adcreatives', body); } catch (e) { if (!body.degrees_of_freedom_spec) throw e; body.degrees_of_freedom_spec = cleanDof(oldDof, true); try { return await amP(acct + '/adcreatives', body); } catch (e2) { throw e; } } };
   const cleanOss = (oss) => { const o = JSON.parse(JSON.stringify(oss)); if (o.video_data && o.video_data.image_hash && o.video_data.image_url) delete o.video_data.image_url; if (o.link_data && o.link_data.image_hash && o.link_data.picture) delete o.link_data.picture; if (o.link_data && o.link_data.child_attachments) for (const ch of o.link_data.child_attachments) if (ch.image_hash && ch.picture) delete ch.picture; if (o.photo_data && o.photo_data.image_hash && o.photo_data.url) delete o.photo_data.url; return o; };
   // QA, Nov 1 2026 (Evan): the website at the front of the URL parameters is the site the ad links to (a copy can keep another store's)
   const SITE_SKIP = /^(fb\.me|m\.me|wa\.me|bit\.ly|.*facebook\.com|.*instagram\.com)$/;
