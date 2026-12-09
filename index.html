@@ -90,9 +90,16 @@ button:disabled{opacity:.6;cursor:wait}
   //     built Nov 30, went live with url_tags "https://bachmans.com" and no UTMs). tools/am_runner.js has the same check.
   //  5. On a video-only creative, the image touch-ups note says Ads Manager has no switch for it and the fix needs the Ads
   //     Manager token route (Ads Manager shows "Visual touch-ups" off while the API returns OPT_IN).
+  // Dec 9 2026:
+  //  6. Audience Network is off on every ad set (Aidan, Dec 5 2026: it took 7.5% of spend at about $280 per pixel lead, and
+  //     41% of its link clicks reached the landing page vs 75-93% elsewhere; removed from all 134 live ad sets that night).
+  //     The app's house placements still had AN on horizontal/square video and carousels (from the Meta Placements doc
+  //     screenshots), so Setup check flagged 125 ad sets as "missing AN" and "Fix placements" and next-month drafts would have
+  //     put it back. HOUSE.placements.feed and .carousel lose audience_network here, so the check, the fixes, the drafts and the
+  //     Ads Manager runner (j.house) all follow, and an ad set that still has AN shows as a placement note.
   function spaSetupRules(tries){
     var ready=false;
-    try{ready=typeof platformSplit==='function'&&typeof placementKind==='function'&&typeof auditAd==='function'&&typeof captionFromMonday==='function'&&typeof createCreativeWithImageFallback==='function'&&typeof captionsOf==='function'&&typeof flightOf==='function'&&typeof adFormat==='function'&&typeof S!=='undefined'&&!!S}catch(e){}
+    try{ready=typeof platformSplit==='function'&&typeof placementKind==='function'&&typeof auditAd==='function'&&typeof captionFromMonday==='function'&&typeof createCreativeWithImageFallback==='function'&&typeof captionsOf==='function'&&typeof flightOf==='function'&&typeof adFormat==='function'&&typeof S!=='undefined'&&!!S&&typeof HOUSE!=='undefined'&&!!HOUSE&&!!HOUSE.placements}catch(e){}
     if(window.__spaSetupRules)return;
     if(!ready){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaSetupRules(tries)},250);return;}
     window.__spaSetupRules=1;
@@ -104,6 +111,15 @@ button:disabled{opacity:.6;cursor:wait}
     var PAST={};try{PAST=JSON.parse(localStorage.getItem(PAST_KEY)||'{}')||{}}catch(e){PAST={}}
     var CTX=null,QUEUE=[],BUSY=false,TRIED={},IDX=null,IDX_SIG='';
     function refresh(){try{if(typeof renderSetup==='function')renderSetup()}catch(e){}try{if(typeof updateCounts==='function')updateCounts()}catch(e){}}
+    // 6
+    try{
+      ['feed','carousel'].forEach(function(k){
+        var r=HOUSE.placements[k];if(!r)return;
+        r.publisher_platforms=(r.publisher_platforms||[]).filter(function(p){return p!=='audience_network'});
+        delete r.audience_network_positions;
+      });
+      setTimeout(refresh,0);
+    }catch(e){}
     // 1
     try{
       window.platformSplit=function(as,want){
@@ -311,7 +327,9 @@ button:disabled{opacity:.6;cursor:wait}
       ['Every live ad matches the house setup.','Every running or scheduled ad matches the house setup.'],
       ['Every live ad has the house setup that matters.','Every running or scheduled ad has the house setup that matters.'],
       ['live ads the dashboard can post (boosted posts not counted)','ads the dashboard can post (running, scheduled or paused; boosted posts not counted)'],
-      ['Every live ad against the house setup:','Every ad that is running, scheduled or paused, checked against the house setup:']
+      ['Every live ad against the house setup:','Every ad that is running, scheduled or paused, checked against the house setup:'],
+      // Audience Network off on every ad set (Aidan, Dec 5 2026); the Meta Placements doc screenshots still show it
+      ['placements by format from the Meta Placements doc (','placements by format from the Meta Placements doc with Audience Network off on every ad set (since Dec 5, 2026) (']
     ];
     var OLD_GUIDE_TOP=GUIDE_HEAD+'\n> '+TOP_NOTE+'\n\n'+TAKEOVER_MD+'\n';
     function swapStr(s){
