@@ -74,6 +74,7 @@ button:disabled{opacity:.6;cursor:wait}
     spaSetupRules();
     spaCarouselRules();
     spaRollupRules();
+    spaCreativeRules();
   }
   // Setup check rules (Dec 1 2026), on top of the locked app. Fold these into the app source at the next rebuild.
   //  1. platformSplit: an ad set whose name says Facebook/FB or Instagram/IG (whole word) is single-platform. The rule leaves out
@@ -332,6 +333,43 @@ button:disabled{opacity:.6;cursor:wait}
           if(d&&/^(n\/?a|not needed|cancell?ed)$/i.test(String(d.cur||'').trim())){d.status=null;d.qa=null;d.stale=[];d.keptNA=true;}
         }catch(e){}
         return d;
+      };
+    }catch(e){}
+  }
+  // Dec 10 2026 (later): every new creative goes out with Meta's extras named off, on top of the locked app.
+  //  Checked in Ads Manager > the ad > "Review defaults": creatives that named only some enhancements off (the Ads Manager
+  //  queue's fallback, older copies) came out with Meta's own defaults on: "Website highlights" and "Collage" on videos
+  //  (Advantage Auto Glass, Main Street Family Dental, Stone Countertop) and "Reveal details over time" on carousels. A
+  //  creative carrying the 82 names below as off, with creative_sourcing_spec website media "NEVER_FETCHED" and the other
+  //  sources off, shows only Relevant comments (and Profile end card on carousels). Meta's API doesn't report defaults it
+  //  applies itself, so the Setup check can't see these; this makes every creative the dashboard posts carry the full list.
+  //  Any POST to <account>/adcreatives is sent with that list first; if Meta refuses it, the app's own body is sent as before.
+  function spaCreativeRules(tries){
+    try{
+      if(window.__spaCreativeRules)return;
+      if(typeof Meta==='undefined'||!Meta||typeof Meta.p!=='function'){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaCreativeRules(tries)},250);return;}
+      window.__spaCreativeRules=1;
+      var FULL_OFF='adapt_to_placement,add_text_overlay,ads_with_benefits,advantage_plus_creative,app_highlights,audio,auto_promotion_tag,biz_ai,carousel_to_video,catalog_feed_tag,creative_stickers,customize_product_recommendation,cv_transformation,description_automation,dha_optimization,dynamic_cta_text,dynamic_partner_content,enable_ncs_testimonials,enhance_cta,fb_feed_tag,fb_reels_tag,fb_story_tag,feed_caption_optimization,generate_cta,hide_price,hyperlink_formatting,ig_feed_tag,ig_glados_feed,ig_reels_tag,ig_stream_tag,ig_video_native_subtitle,image_animation,image_auto_crop,image_background_gen,image_banner,image_brightness_and_contrast,image_end_card,image_enhancement,image_templates,image_text_translation,image_touchups,image_uncrop,inline_comment,local_store_extension,media_liquidity_animated_image,media_order,media_type_automation,multi_creative_post_carousel,multi_photo_to_video,music_generation,pac_genai_recomposition,pac_recomposition,pac_relaxation,product_browsing,product_extensions,product_metadata_automation,product_tags,profile_card,profile_extension,replace_media_text,reveal_details_over_time,show_destination_blurbs,show_summary,site_extensions,text_extraction_for_headline,text_extraction_for_tap_target,text_formatting_optimization,text_generation,text_optimizations,text_overlay_translation,text_translation,translate_voiceover,video_auto_crop,video_filtering,video_highlight,video_highlights,video_to_image,video_uncrop,video_uncrop_9x16_to_9x18,video_voiceover,wa_mm_image_filtering,wa_mm_text_truncation_length'.split(',');
+      var ALLOW=['inline_comment','profile_card'];
+      var CLEAN_SOURCES={destination_screenshot_spec:{enroll_status:'OPT_OUT'},brand:{enroll_status:'OPT_OUT'},dynamic_site_links_spec:{enroll_status:'OPT_OUT'},website_media_spec:{scope:'NEVER_FETCHED'},website_summary_spec:{enroll_status:'OPT_OUT'},featured_offering_spec:{enroll_status:'OPT_OUT'}};
+      function obj(v){return typeof v==='string'?JSON.parse(v):JSON.parse(JSON.stringify(v||{}))}
+      function harden(b){
+        var c=JSON.parse(JSON.stringify(b));
+        var d=c.degrees_of_freedom_spec=obj(c.degrees_of_freedom_spec);
+        var cf=d.creative_features_spec=d.creative_features_spec||{};
+        delete cf.standard_enhancements;
+        for(var i=0;i<FULL_OFF.length;i++){var k=FULL_OFF[i];if(ALLOW.indexOf(k)<0)cf[k]={enroll_status:'OPT_OUT'}}
+        c.creative_sourcing_spec=Object.assign(obj(c.creative_sourcing_spec),JSON.parse(JSON.stringify(CLEAN_SOURCES)));
+        return c;
+      }
+      window.spaHardenCreative=harden;
+      var orig=Meta.p;
+      Meta.p=async function(path,body){
+        if(/\/adcreatives\/?$/.test(String(path||''))&&body&&typeof body==='object'){
+          var hard=null;try{hard=harden(body)}catch(e){}
+          if(hard){try{return await orig.call(this,path,hard)}catch(e){}}
+        }
+        return orig.apply(this,arguments);
       };
     }catch(e){}
   }
