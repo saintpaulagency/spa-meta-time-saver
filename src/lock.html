@@ -72,6 +72,8 @@ button:disabled{opacity:.6;cursor:wait}
     spaFeedRules();
     spaReplyRules();
     spaSetupRules();
+    spaCarouselRules();
+    spaRollupRules();
   }
   // Setup check rules (Dec 1 2026), on top of the locked app. Fold these into the app source at the next rebuild.
   //  1. platformSplit: an ad set whose name says Facebook/FB or Instagram/IG (whole word) is single-platform. The rule leaves out
@@ -290,6 +292,49 @@ button:disabled{opacity:.6;cursor:wait}
     }catch(e){}
   }
   // Text fixes on top of the locked app (Nov 19 2026). Fold these into the app source at the next rebuild.
+  // Dec 10 2026, on top of the locked app. Fold these into the app source at the next rebuild.
+  //  1. Instagram carousels: the house rule is that card headlines show on Facebook only, so the Instagram ad set runs the
+  //     same cards with no headlines. validateDraft() refused any card without a headline ("Card 1 has no headline"), so
+  //     "Post to Meta", "Post all edits" and the Ads Manager queue all refused every Instagram carousel (open since Nov 25;
+  //     Claude was posting them with doPost directly). Now a carousel whose kept cards ALL have no headline passes the
+  //     headline check (every other check still runs); a carousel with some headlines and one missing still fails.
+  //  2. Monday status tidy: a parent line someone set to N/A (or Not Needed / Cancelled) is left alone. The rollup used to
+  //     propose flipping it to Live/Trafficking Sent when a copied $0 breakout said LIVE (MN Transportation Museum,
+  //     January 2027 board, item 13752240544: Rebecca set N/A on Dec 9). Month plan's Mark Live still lists any line that
+  //     is actually running in Meta.
+  function spaCarouselRules(tries){
+    try{
+      if(window.__spaCarouselRules)return;
+      if(typeof validateDraft!=='function'){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaCarouselRules(tries)},250);return;}
+      window.__spaCarouselRules=1;
+      var orig=validateDraft;
+      window.validateDraft=function(d){
+        try{
+          var keep=((d&&d.cards)||[]).filter(function(c){return !c._del});
+          if(keep.length&&keep.every(function(c){return !String(c.name||'').trim()})){
+            var t=Object.assign({},d,{cards:d.cards.map(function(c){return c._del?c:Object.assign({},c,{name:'(no headline)'})})});
+            return orig.call(this,t);
+          }
+        }catch(e){}
+        return orig.apply(this,arguments);
+      };
+    }catch(e){}
+  }
+  function spaRollupRules(tries){
+    try{
+      if(window.__spaRollupRules)return;
+      if(typeof rollupDecision!=='function'){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaRollupRules(tries)},250);return;}
+      window.__spaRollupRules=1;
+      var orig=rollupDecision;
+      window.rollupDecision=function(it,mi,opts){
+        var d=orig.apply(this,arguments);
+        try{
+          if(d&&/^(n\/?a|not needed|cancell?ed)$/i.test(String(d.cur||'').trim())){d.status=null;d.qa=null;d.stale=[];d.keptNA=true;}
+        }catch(e){}
+        return d;
+      };
+    }catch(e){}
+  }
   function spaTextFixes(){
     var ACCESS='Which clients the dashboard can post for. Posting a new or edited ad (carousel swaps, fixes that rebuild an ad, next-month drafts) needs spa dash to hold the client’s Facebook Page with “Ads” access. Partial access is enough.'
       +'<br><b>With it,</b> the post goes straight from this dashboard with the spa dash key, in one click, and works the same for anyone who has the dashboard.'
