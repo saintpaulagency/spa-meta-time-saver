@@ -75,6 +75,7 @@ button:disabled{opacity:.6;cursor:wait}
     spaCarouselRules();
     spaRollupRules();
     spaCreativeRules();
+    spaFillRules();
   }
   // Setup check rules (Dec 1 2026), on top of the locked app. Fold these into the app source at the next rebuild.
   //  1. platformSplit: an ad set whose name says Facebook/FB or Instagram/IG (whole word) is single-platform. The rule leaves out
@@ -371,6 +372,94 @@ button:disabled{opacity:.6;cursor:wait}
         }
         return orig.apply(this,arguments);
       };
+    }catch(e){}
+  }
+  // Dec 17 2026, on top of the locked app. Fold these into the app source at the next rebuild.
+  //  1. "Fewer than 10 cards on purpose" tick box on any carousel with fewer than 10 cards. Ticked, the carousel gets no
+  //     "add a card" suggestions and none are counted or added by "Approve all". Carlson Toyota RAV4 (FB + IG, 6 cards from
+  //     the dealer's own list of cars, built Dec 15) showed "4 to approve" on each ad for filler cars (used Genesis GV80,
+  //     Odyssey, Grand Highlander, Sienna). Swaps for sold cars, price changes and photo fixes still count. Kept in this
+  //     browser in localStorage spa_fewer_ok_v1 (ad id -> date ticked).
+  //  2. A carousel whose name names a model (RAV4; Tacoma Tundra) only gets that model as a swap or added card. And when its
+  //     name doesn't say New, Used or Certified, new/used comes from its own cards' links: carouselCondition() read only the
+  //     name ("new" or else "used"), so the new-car RAV4 carousel was offered used cars.
+  //  3. Approving a suggested car clears a "stock photo" mark on that car when the mark was for a different picture than the
+  //     one the card gets. Dahl Subaru Sheboygan New (Dec 17): the Crosstrek swapped in that morning got the dealer's real
+  //     photo, but the Nov 20 mark of its old render stayed and flagged "stock photo" on both ads. "Use this photo" already
+  //     cleared the mark; applySuggestion didn't.
+  function spaFillRules(tries){
+    try{
+      if(window.__spaFillRules)return;
+      if(typeof inventoryFor!=='function'||typeof pickVehicles!=='function'||typeof renderCarousel!=='function'||typeof applySuggestion!=='function'||typeof INV==='undefined'){tries=(tries||0)+1;if(tries<240)setTimeout(function(){spaFillRules(tries)},250);return;}
+      window.__spaFillRules=1;
+      var KEY='spa_fewer_ok_v1';
+      function fewerOk(){try{return JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){return {}}}
+      function setFewerOk(id,on){var m=fewerOk();if(on)m[id]=new Date().toISOString();else delete m[id];try{localStorage.setItem(KEY,JSON.stringify(m))}catch(e){}}
+      window.spaFewerOk=fewerOk;window.spaSetFewerOk=setFewerOk;
+      function nm(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+      function namedModels(ad,feeds){
+        var name=' '+nm(ad&&ad.name)+' ',ms={};
+        (feeds||[]).forEach(function(k){var f=INV.feeds[k];((f&&f.rows)||[]).forEach(function(v){var m=nm(v.model);if(m&&m.length>=3&&!/^\d+$/.test(m)&&name.indexOf(' '+m+' ')>=0)ms[m]=1})});
+        return Object.keys(ms);
+      }
+      function condFromCards(cards){
+        var n=0,u=0;
+        (cards||[]).forEach(function(c){var l=String(c.link||'').toLowerCase();if(/[\/-]new[\/-]/.test(l))n++;else if(/[\/-](used|pre-owned|preowned|certified|cpo)[\/-]/.test(l))u++});
+        return n>u?'new':u>n?'used':null;
+      }
+      window.spaNamedModels=namedModels;
+      var origPick=pickVehicles;
+      window.pickVehicles=function(ad,cards,feeds,need,skip,why,opt){
+        try{
+          if(need&&ad&&feeds&&feeds.length){
+            var ms=namedModels(ad,feeds);
+            if(ms.length){
+              var o=(typeof opt==='object'&&opt)?Object.assign({},opt):{allowStock:!!opt};var prev=o.only;
+              o.only=function(v){var m=nm(v.model);return ms.some(function(x){return m===x||m.indexOf(x+' ')===0})&&(!prev||prev(v))};
+              opt=o;
+            }
+            if(!/\b(new|used|certified|cpo|pre-?owned)\b/i.test(ad.name||'')&&condFromCards(cards)==='new')ad=Object.assign({},ad,{name:(ad.name||'')+' New'});
+          }
+        }catch(e){}
+        return origPick.call(this,ad,cards,feeds,need,skip,why,opt);
+      };
+      var origInv=inventoryFor;
+      window.inventoryFor=function(ad,d){
+        var r=origInv.apply(this,arguments);
+        try{
+          if(r&&ad&&r.adds&&r.adds.length&&fewerOk()[ad.id]){r.attention=Math.max(0,(r.attention||0)-r.adds.length);r.adds=[];r.fewerOk=true}
+        }catch(e){}
+        return r;
+      };
+      var origRender=renderCarousel;
+      window.renderCarousel=function(ad,d){
+        var box=origRender.apply(this,arguments);
+        try{
+          var h=box&&box.querySelector&&box.querySelector('.car-h');
+          var live=((d&&d.cards)||[]).filter(function(c){return !c._del}).length;
+          var on=!!fewerOk()[ad.id];
+          if(h&&(on||live<10)){
+            var cb=document.createElement('input');cb.type='checkbox';cb.checked=on;
+            cb.onchange=function(){setFewerOk(ad.id,cb.checked);try{rerenderCar(ad)}catch(e){}try{updateCounts()}catch(e){}};
+            var lab=document.createElement('label');lab.className='note stockok fewerok';
+            lab.title='Tick when this carousel runs fewer than 10 cards on purpose (for example, built from the dealer’s own list of cars). It then gets no “add a card” suggestions and none are counted. Swaps for sold cars, price changes and photo fixes still count.';
+            lab.append(cb,document.createTextNode(' Fewer than 10 cards on purpose'));
+            h.appendChild(lab);
+          }
+        }catch(e){}
+        return box;
+      };
+      var origApply=applySuggestion;
+      window.applySuggestion=function(c,s){
+        var res=origApply.apply(this,arguments);
+        try{
+          var hit=badPhotoHit(c);
+          if(hit&&hit.reason==='stock'&&hit.img&&s&&s.picture&&hit.img!==s.picture)unmarkBadPhoto(hit.key);
+        }catch(e){}
+        return res;
+      };
+      try{if(typeof updateCounts==='function')updateCounts()}catch(e){}
+      try{if(location.hash==='#carousels'&&typeof renderCarousels==='function')renderCarousels()}catch(e){}
     }catch(e){}
   }
   function spaTextFixes(){
